@@ -46,6 +46,7 @@ export function EventCard({
    const { isAuthenticated, user, logout, isAdmin } = useAuth()
    const categoryStyle = event.categoria?.cor || 'bg-slate-600'
    const podeGerenciar = isAdmin || isOwner
+   const temCapacidade = event.LocalCapacidade != null
 
    const formatDate = (dateString: string) => {
       const date = new Date(dateString)
@@ -195,7 +196,7 @@ export function EventCard({
                      </div>
                   </div>
 
-                  <div className="flex items-center gap-3 text-sm">
+                  <div className={`flex items-center gap-3 text-sm ${temCapacidade ? '' : 'invisible'}`}>
                      <div className="p-2 rounded-md bg-muted">
                         <Users className="w-4 h-4 text-foreground/70" />
                      </div>
