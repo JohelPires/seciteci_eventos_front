@@ -512,7 +512,9 @@ export function EventForm({ onSubmit, onClose, editingEvent, categorias, closeOn
 
          // O formulário só informa a capacidade do local; o front espelha
          // esse valor em capacidadeMaxima/vagasDisponiveis (sem default 100).
-         const capacidade = formData.LocalCapacidade ? parseInt(formData.LocalCapacidade) : undefined
+         // Vazio => null (e não undefined): JSON.stringify omite undefined e o
+         // backend não veria o campo, preservando o valor antigo na edição.
+         const capacidade = formData.LocalCapacidade ? parseInt(formData.LocalCapacidade) : null
 
          onSubmit({
             titulo: formData.titulo,
@@ -537,7 +539,7 @@ export function EventForm({ onSubmit, onClose, editingEvent, categorias, closeOn
             LocalEstado: formData.LocalEstado || undefined,
             LocalCep: formData.LocalCep || undefined,
             LocalPais: formData.LocalPais || undefined,
-            LocalCapacidade: formData.LocalCapacidade ? parseInt(formData.LocalCapacidade) : undefined,
+            LocalCapacidade: capacidade,
             LocalLatitude: formData.LocalLatitude || undefined,
             LocalLongitude: formData.LocalLongitude || undefined,
             LocalObservacoes: formData.LocalObservacoes || undefined,

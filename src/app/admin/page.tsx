@@ -152,6 +152,8 @@ export default function App() {
          try {
             await editEvento(editingEvent.id, eventData, token)
             toast.success('Evento atualizado com sucesso!')
+            queryClient.invalidateQueries({ queryKey: ['admin-eventos'] })
+            queryClient.invalidateQueries({ queryKey: ['admin-eventos-overview'] })
             setEditingEvent(null)
             setShowForm(false)
          } catch (error) {

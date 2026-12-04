@@ -102,8 +102,8 @@ export interface Event {
    dataFim: string
    horarioAbertura?: string | undefined
    horarioEncerramento?: string | undefined
-   capacidadeMaxima?: number
-   vagasDisponiveis?: number
+   capacidadeMaxima?: number | null
+   vagasDisponiveis?: number | null
    tipoEvento: 'presencial' | 'online' | 'hibrido'
    linkOnline?: string
    LocalLinkGoogleMaps?: string
@@ -116,7 +116,7 @@ export interface Event {
    LocalEstado?: string
    LocalCep?: string
    LocalPais?: string
-   LocalCapacidade?: number
+   LocalCapacidade?: number | null
    LocalLatitude?: string
    LocalLongitude?: string
    LocalObservacoes?: string
@@ -242,6 +242,8 @@ function AppContent() {
          try {
             await editEvento(editingEvent.id, eventData, token)
             toast.success('Evento atualizado com sucesso!')
+            queryClient.invalidateQueries({ queryKey: ['eventos'] })
+            queryClient.invalidateQueries({ queryKey: ['eventos-calendario'] })
             setShowForm(false)
             setEditingEvent(null)
          } catch (error) {
