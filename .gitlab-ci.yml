@@ -21,10 +21,86 @@ variables:
 # conectese em `/opt/apps/conectese/prod` e a APP_ENV escopo `*` (File) do
 # projeto. O compose usado é o `compose.yml` da raiz.
 # PRÉ-REQUISITO: branch `dev` protegida (runner é Protected).
+#
+# O `script` é uma CÓPIA do corpo do `.publicar-na-vm` com duas mudanças de
+# desempenho — mudanças no modelo NÃO propagam para cá automaticamente:
+#
+#   1. Poda do cache condicional. O modelo rodava
+#      `docker builder prune --keep-storage 3GB` ANTES de todo build, o que
+#      derrubava o cache do BuildKit: `npm ci` (57s + 100s) e `next build`
+#      (61s) rodavam do zero a cada publicação (deploy da dev medindo
+#      ~12 min contra ~1 min da `main`). Agora a poda só acontece quando o
+#      disco aperta (< 5 GB livres) ou o cache passa de ~6 GB — o limite
+#      original era 3 GB de cache em disco de 19 GB, com episódio de disco
+#      cheio em 07/10/2026. O gate de disco (< 3 GB livres = falha) continua.
+#   2. Sem `--pull` no `docker build`: as imagens base (node:20-alpine)
+#      raramente mudam; re-resolver a remota a cada build só atrasa (e o
+#      digest novo invalida o cache de tudo abaixo). Para atualizar a base
+#      de propósito: `docker pull node:20-alpine` na VM.
 publicar:risc:
   extends: [.publicar-na-vm, .ambiente:producao]
   rules:
     - if: $CI_COMMIT_BRANCH == "dev"
+  script:
+    - test -n "${APP}" || { echo "Defina APP no .gitlab-ci.yml do projeto."; exit 1; }
+    - test -f "${APP_ENV:-}" || { echo "Falta a variável APP_ENV (tipo File) no escopo '${AMBIENTE_NOME}'."; exit 1; }
+    - IMAGEM="secitec/${APP}"
+    - IMAGEM_TAG="${AMBIENTE}-${CI_COMMIT_SHORT_SHA}"
+    - DESTINO="/opt/apps/${APP}/${AMBIENTE}"
+    # 0. Disco ANTES do build: poda o cache do BuildKit SÓ quando o disco
+    #    aperta (< 5 GB livres) ou o cache passa de ~6 GB — ver cabeçalho.
+    #    Sem 3 GB livres nem depois da poda, o job para com mensagem clara.
+    - |
+      LIVRE_KB=$(df -Pk /var/lib/docker 2>/dev/null | awk 'NR==2 {print $4}')
+      CACHE_B=$(docker system df --format '{{.Type}} {{.Size}}' 2>/dev/null | awk '$1=="Build" {s=$3; n=s+0; if (s ~ /kB$/) n*=1000; else if (s ~ /MB$/) n*=1000000; else if (s ~ /GB$/) n*=1000000000; else if (s ~ /TB$/) n*=1000000000000; print n; exit}')
+      if [ "${LIVRE_KB:-0}" -lt 5242880 ] || [ "${CACHE_B:-0}" -gt 6442450944 ]; then
+        echo "Poda do cache do BuildKit (livre: ${LIVRE_KB:-0} KB, cache: ${CACHE_B:-0} B)..."
+        docker builder prune -f --keep-storage 3GB >/dev/null
+        LIVRE_KB=$(df -Pk /var/lib/docker 2>/dev/null | awk 'NR==2 {print $4}')
+      fi
+      if [ "${LIVRE_KB:-0}" -lt 3145728 ]; then
+        echo "Disco da VM com menos de 3 GB livres ($(df -Ph / | awk 'NR==2 {print $4}')). Libere espaço (README do secitec-servidor, 'Disco') antes de publicar."
+        exit 1
+      fi
+    # 1. A imagem é construída aqui, no diretório do runner: o código-fonte
+    #    nunca vai para /opt/apps. O build recebe o caminho público
+    #    (APP_CAMINHO) e a APP_ENV como SEGREDO do BuildKit
+    #    (`RUN --mount=type=secret,id=app_env`), lida durante o build.
+    #    SEM --pull: ver cabeçalho (item 2).
+    - >-
+      DOCKER_BUILDKIT=1 docker build
+      -f "${DOCKERFILE}"
+      --build-arg "APP_CAMINHO=${APP_CAMINHO}"
+      --secret "id=app_env,src=${APP_ENV}"
+      -t "${IMAGEM}:${IMAGEM_TAG}" -t "${IMAGEM}:${AMBIENTE}"
+      "${DOCKER_CONTEXTO}"
+    # 2. Em /opt/apps/<app>/<ambiente> ficam só o compose e o .env.
+    - install -d -m 2770 "${DESTINO}"
+    - install -m 0640 "${COMPOSE_ARQUIVO}" "${DESTINO}/compose.yml"
+    - |
+      umask 077
+      {
+        cat "${APP_ENV}"
+        echo
+        echo "# --- escrito pelo pipeline ${CI_PIPELINE_URL}"
+        echo "COMPOSE_PROJECT_NAME=${APP}-${AMBIENTE}"
+        echo "APP_HOST=${HOST_PUBLICO}"
+        echo "APP_CAMINHO=${APP_CAMINHO}"
+        echo "IMAGEM=${IMAGEM}"
+        echo "IMAGEM_TAG=${IMAGEM_TAG}"
+      } > "${DESTINO}/.env.novo"
+      mv "${DESTINO}/.env.novo" "${DESTINO}/.env"
+    # 3. Sobe e espera ficar saudável (o job falha se o container não subir).
+    - cd "${DESTINO}" && docker compose up -d --remove-orphans --wait --wait-timeout 180
+    # 4. Disco (19 GB para tudo): ficam as 2 versões mais recentes deste
+    #    ambiente — a no ar e a anterior, para voltar versão; as mais
+    #    antigas saem. A lista do `docker image ls` vem da mais nova para a
+    #    mais velha.
+    - |
+      docker image ls "${IMAGEM}" --format '{{.Tag}}' \
+        | grep "^${AMBIENTE}-" | tail -n +3 \
+        | xargs -r -I{} docker image rm "${IMAGEM}:{}"
+    - docker image prune -f --filter "dangling=true"
 
 # Publicação do FRONT na VM do Conecte-se pelo runner de projeto
 # `conectese-prod (.237)`. A pipeline constrói a imagem (basePath vazio, API
