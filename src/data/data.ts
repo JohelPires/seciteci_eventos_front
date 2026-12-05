@@ -264,6 +264,26 @@ export const deleteEvento = async (id: string, token: string | null) => {
    return data
 }
 
+/**
+ * Envia a imagem de capa do evento (POST /api/uploads) e devolve a URL
+ * pública para usar como `imagemCapa`. A API aceita JPEG/PNG/WebP até 5 MB,
+ * reprocessa em WebP e grava no bucket. Sem `Content-Type` manual: o fetch
+ * injeta o boundary do multipart.
+ */
+export const uploadImagem = async (arquivo: File, token: string | null): Promise<string> => {
+   const form = new FormData()
+   form.append('arquivo', arquivo)
+   const res = await authFetch(`${API_URL}/api/uploads`, {
+      method: 'POST',
+      headers: {
+         Authorization: `Bearer ${token}`,
+      },
+      body: form,
+   })
+   const data = await res.json()
+   return data.url
+}
+
 export const getLocais = async () => {
    const res = await authFetch(`${API_URL}/api/locais`)
    const data = await res.json()

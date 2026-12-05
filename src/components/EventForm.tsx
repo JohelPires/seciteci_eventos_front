@@ -13,6 +13,7 @@ import {
    Check,
    AlertCircle,
    Loader2,
+   CloudUpload,
    type LucideIcon,
 } from 'lucide-react'
 import { Button } from './ui/button'
@@ -29,6 +30,7 @@ import {
    MAX_FINANCIADORES,
    MAX_NOME_FINANCIADOR_CHARS,
 } from './FinanciadoresField'
+import { ApiError, uploadImagem } from '@/data/data'
 
 interface EventFormProps {
    onSubmit: (event: Omit<Event, 'id'>) => void
@@ -119,6 +121,11 @@ const MAX_DESCRICAO_CHARS = 500
 const MAX_PUBLICO_ALVO_CHARS = 150
 const MAX_REQUISITOS_CHARS = 150
 
+// Limites do POST /api/uploads: JPEG, PNG ou WebP de até 5 MB
+const MAX_TAMANHO_IMAGEM_BYTES = 5 * 1024 * 1024
+const TIPOS_IMAGEM_ACEITOS = ['image/jpeg', 'image/png', 'image/webp']
+const EXTENSOES_IMAGEM_ACEITAS = /\.(jpe?g|png|webp)$/i
+
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 const formatCep = (value: string) => {
    const digits = value.replace(/\D/g, '').slice(0, 8)
@@ -151,7 +158,7 @@ function FieldError({ message }: { message?: string }) {
 }
 
 export function EventForm({ onSubmit, onClose, editingEvent, categorias, closeOnOutsideClick = true }: EventFormProps) {
-   const { isAdmin } = useAuth()
+   const { isAdmin, token } = useAuth()
    const [currentStep, setCurrentStep] = useState(1)
    const totalSteps = 4
 
@@ -170,6 +177,11 @@ export function EventForm({ onSubmit, onClose, editingEvent, categorias, closeOn
 
    // Preview de imagem
    const [imageError, setImageError] = useState(false)
+
+   // Upload da imagem de capa (POST /api/uploads)
+   const [isUploading, setIsUploading] = useState(false)
+   const [uploadError, setUploadError] = useState<string | null>(null)
+   const [isDraggingImagem, setIsDraggingImagem] = useState(false)
 
    // Estado de geocodificação
    const [isGeocoding, setIsGeocoding] = useState(false)
@@ -395,6 +407,37 @@ export function EventForm({ onSubmit, onClose, editingEvent, categorias, closeOn
          }
       }
    }, [])
+
+   // ─── Upload da imagem de capa ─────────────────────────────────────────
+   const handleUploadImagem = useCallback(
+      async (arquivo: File) => {
+         // Alguns arquivos chegam com `type` vazio: aceita também pela extensão
+         const formatoOk = TIPOS_IMAGEM_ACEITOS.includes(arquivo.type) || EXTENSOES_IMAGEM_ACEITAS.test(arquivo.name)
+         if (!formatoOk) {
+            setUploadError('Formato não suportado. Envie uma imagem JPG, PNG ou WebP.')
+            return
+         }
+         if (arquivo.size > MAX_TAMANHO_IMAGEM_BYTES) {
+            setUploadError('A imagem deve ter no máximo 5 MB.')
+            return
+         }
+
+         setIsUploading(true)
+         setUploadError(null)
+         setImageError(false)
+         setErrors4((p) => ({ ...p, imagemCapa: undefined }))
+
+         try {
+            const url = await uploadImagem(arquivo, token)
+            set('imagemCapa', url)
+         } catch (err: unknown) {
+            setUploadError(err instanceof ApiError ? err.message : 'Erro ao enviar a imagem. Tente novamente.')
+         } finally {
+            setIsUploading(false)
+         }
+      },
+      [set, token],
+   )
 
    // ─── Validações por step ───────────────────────────────────────────────
    const validateStep1 = useCallback((): boolean => {
@@ -1239,28 +1282,88 @@ export function EventForm({ onSubmit, onClose, editingEvent, categorias, closeOn
 
                            <div className="grid grid-cols-1 gap-6">
                               {/* Imagem de Capa */}
-                              <div className="space-y-2">
-                                 <Label htmlFor="imagemCapa" className="flex items-center gap-2">
-                                    <ImageIcon className="w-4 h-4" />
-                                    Endereço (link) da Imagem de Capa
-                                 </Label>
-                                 <Input
-                                    id="imagemCapa"
-                                    type="url"
-                                    placeholder="https://exemplo.com/imagem-evento"
-                                    value={formData.imagemCapa}
-                                    onChange={(e) => {
-                                       set('imagemCapa', e.target.value)
-                                       setImageError(false)
-                                       if (errors4.imagemCapa)
-                                          setErrors4((p) => ({
-                                             ...p,
-                                             imagemCapa: undefined,
-                                          }))
-                                    }}
-                                    className={errors4.imagemCapa ? 'border-red-500 focus-visible:ring-red-500' : ''}
-                                 />
-                                 <FieldError message={errors4.imagemCapa} />
+                            <div className="space-y-2">
+                               <Label htmlFor="imagemCapa" className="flex items-center gap-2">
+                                  <ImageIcon className="w-4 h-4" />
+                                  Imagem de Capa
+                               </Label>
+                               <Input
+                                  id="imagemCapa"
+                                  type="url"
+                                  placeholder="https://exemplo.com/imagem-evento"
+                                  value={formData.imagemCapa}
+                                  onChange={(e) => {
+                                     set('imagemCapa', e.target.value)
+                                     setImageError(false)
+                                     setUploadError(null)
+                                     if (errors4.imagemCapa)
+                                        setErrors4((p) => ({
+                                           ...p,
+                                           imagemCapa: undefined,
+                                        }))
+                                  }}
+                                  className={errors4.imagemCapa ? 'border-red-500 focus-visible:ring-red-500' : ''}
+                               />
+                               <p className="text-xs text-muted-foreground">
+                                  Cole o endereço (link) de uma imagem pública da internet.
+                               </p>
+                               <FieldError message={errors4.imagemCapa} />
+
+                               <div className="flex items-center gap-3 pt-1">
+                                  <div className="h-px flex-1 bg-border" />
+                                  <span className="text-xs text-muted-foreground">ou envie um arquivo</span>
+                                  <div className="h-px flex-1 bg-border" />
+                               </div>
+
+                               <input
+                                  id="upload-imagem-capa"
+                                  type="file"
+                                  accept="image/jpeg,image/png,image/webp"
+                                  className="sr-only"
+                                  disabled={isUploading}
+                                  onChange={(e) => {
+                                     const arquivo = e.target.files?.[0]
+                                     // Limpa o valor para permitir reenviar o mesmo arquivo
+                                     e.target.value = ''
+                                     if (arquivo) handleUploadImagem(arquivo)
+                                  }}
+                               />
+                               <label
+                                  htmlFor="upload-imagem-capa"
+                                  onDragOver={(e) => {
+                                     e.preventDefault()
+                                     if (!isUploading) setIsDraggingImagem(true)
+                                  }}
+                                  onDragLeave={() => setIsDraggingImagem(false)}
+                                  onDrop={(e) => {
+                                     e.preventDefault()
+                                     setIsDraggingImagem(false)
+                                     if (isUploading) return
+                                     const arquivo = e.dataTransfer.files?.[0]
+                                     if (arquivo) handleUploadImagem(arquivo)
+                                  }}
+                                  className={`flex cursor-pointer flex-col items-center justify-center gap-2 rounded-lg border border-dashed p-6 text-center transition-colors focus-within:ring-2 focus-within:ring-ring focus-within:ring-offset-2 ${
+                                     isDraggingImagem
+                                        ? 'border-primary bg-primary/5'
+                                        : 'border-border bg-muted/30 hover:bg-muted/50'
+                                  } ${isUploading ? 'pointer-events-none opacity-70' : ''}`}
+                               >
+                                  {isUploading ? (
+                                     <>
+                                        <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+                                        <span className="text-sm text-muted-foreground">Enviando imagem…</span>
+                                     </>
+                                  ) : (
+                                     <>
+                                        <CloudUpload className="h-6 w-6 text-muted-foreground" />
+                                        <span className="text-sm">Arraste uma imagem ou clique para enviar</span>
+                                        <span className="text-xs text-muted-foreground">
+                                           JPG, PNG ou WebP de até 5 MB
+                                        </span>
+                                     </>
+                                  )}
+                               </label>
+                               <FieldError message={uploadError || undefined} />
 
                                  {formData.imagemCapa && !errors4.imagemCapa && (
                                     <motion.div
